@@ -1,26 +1,11 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import ffmpegStatic from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
 
-function resolveMediaBinary(kind: 'ffmpeg' | 'ffprobe'): string {
-  const envOverride = kind === 'ffmpeg' ? process.env.FFMPEG_PATH : process.env.FFPROBE_PATH;
-  const bundledFfmpeg =
-    typeof ffmpegStatic === 'string'
-      ? ffmpegStatic
-      : (ffmpegStatic as unknown as { default?: string | null })?.default;
-  const bundledFfprobe =
-    typeof ffprobeStatic?.path === 'string'
-      ? ffprobeStatic.path
-      : (ffprobeStatic as unknown as { default?: { path?: string } })?.default?.path;
-
-  const candidates: Array<string | null | undefined> = [
-    envOverride,
-    kind === 'ffmpeg' ? bundledFfmpeg : bundledFfprobe,
-    `/usr/bin/${kind}`,
-    `/usr/local/bin/${kind}`,
-  ];
+function pickExistingExecutable(candidates: Array<string | null | undefined>): string | null {
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) {
       try {
@@ -31,11 +16,46 @@ function resolveMediaBinary(kind: 'ffmpeg' | 'ffprobe'): string {
       return candidate;
     }
   }
-  return kind;
+  return null;
 }
 
-const FFMPEG_BIN = resolveMediaBinary('ffmpeg');
-const FFPROBE_BIN = resolveMediaBinary('ffprobe');
+function getFfmpegBin(): string {
+  const bundledStatic =
+    typeof ffmpegStatic === 'string'
+      ? ffmpegStatic
+      : (ffmpegStatic as unknown as { default?: string | null })?.default;
+  const bundledInstaller =
+    typeof ffmpegInstaller?.path === 'string'
+      ? ffmpegInstaller.path
+      : (ffmpegInstaller as unknown as { default?: { path?: string } })?.default?.path;
+
+  return (
+    pickExistingExecutable([
+      process.env.FFMPEG_PATH,
+      bundledStatic,
+      bundledInstaller,
+      path.join(process.cwd(), 'node_modules', 'ffmpeg-static', 'ffmpeg'),
+      path.join(process.cwd(), 'node_modules', '@ffmpeg-installer', 'linux-x64', 'ffmpeg'),
+      '/usr/bin/ffmpeg',
+      '/usr/local/bin/ffmpeg',
+    ]) || 'ffmpeg'
+  );
+}
+
+function getFfprobeBin(): string | null {
+  const bundledFfprobe =
+    typeof ffprobeStatic?.path === 'string'
+      ? ffprobeStatic.path
+      : (ffprobeStatic as unknown as { default?: { path?: string } })?.default?.path;
+
+  return pickExistingExecutable([
+    process.env.FFPROBE_PATH,
+    bundledFfprobe,
+    path.join(process.cwd(), 'node_modules', 'ffprobe-static', 'bin', 'linux', 'x64', 'ffprobe'),
+    '/usr/bin/ffprobe',
+    '/usr/local/bin/ffprobe',
+  ]);
+}
 
 export class JobStoppedError extends Error {
   constructor(message = 'Job stopped by user') {
@@ -102,50 +122,88 @@ export function runCommand(
   });
 }
 
+function probeViaFfmpegStderr(inputPath: string): Promise<MediaProbeResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(getFfmpegBin(), ['-hide_banner', '-i', inputPath], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf-8');
+      if (stderr.length > 32768) stderr = stderr.slice(-16384);
+    });
+    child.on('error', (err) => reject(err));
+    child.on('close', () => {
+      if (!/Input #0/i.test(stderr)) {
+        reject(new Error('Could not inspect the uploaded media file (unrecognized or corrupt media).'));
+        return;
+      }
+      let durationSec = 0;
+      const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+      if (durMatch) {
+        durationSec =
+          Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3]);
+      }
+      const videoMatch = /Stream #\d+:\d+[^:]*:\s*Video:\s*([^\s(,]+)/i.exec(stderr);
+      const isAttachedPic = /Video:[^\n]*\(attached pic\)/i.test(stderr);
+      const audioMatch = /Stream #\d+:\d+[^:]*:\s*Audio:\s*([^\s(,]+)/i.exec(stderr);
+
+      resolve({
+        durationSec: Number.isFinite(durationSec) ? durationSec : 0,
+        hasAudio: Boolean(audioMatch),
+        hasVideo: Boolean(videoMatch) && !isAttachedPic,
+        videoCodec: videoMatch && !isAttachedPic ? videoMatch[1] : null,
+        audioCodec: audioMatch ? audioMatch[1] : null,
+      });
+    });
+  });
+}
+
 export async function probeMedia(inputPath: string): Promise<MediaProbeResult> {
-  const { stdout } = await runCommand(FFPROBE_BIN, [
-    '-v',
-    'quiet',
-    '-print_format',
-    'json',
-    '-show_format',
-    '-show_streams',
-    inputPath,
-  ]);
+  const ffprobeBin = getFfprobeBin();
+  if (ffprobeBin) {
+    try {
+      const { stdout } = await runCommand(ffprobeBin, [
+        '-v',
+        'quiet',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        inputPath,
+      ]);
+      const data = JSON.parse(stdout || '{}') as {
+        format?: { duration?: string };
+        streams?: Array<{
+          codec_type?: string;
+          codec_name?: string;
+          duration?: string;
+          disposition?: { attached_pic?: number };
+        }>;
+      };
+      const streams = data.streams || [];
+      const audioStream = streams.find((s) => s.codec_type === 'audio');
+      const videoStream = streams.find(
+        (s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1
+      );
+      const rawDuration =
+        Number(data.format?.duration) ||
+        Number(audioStream?.duration) ||
+        Number(videoStream?.duration) ||
+        0;
 
-  let data: {
-    format?: { duration?: string };
-    streams?: Array<{
-      codec_type?: string;
-      codec_name?: string;
-      duration?: string;
-      disposition?: { attached_pic?: number };
-    }>;
-  };
-  try {
-    data = JSON.parse(stdout || '{}');
-  } catch {
-    throw new Error('Could not inspect the uploaded media file (unrecognized container or corrupt header).');
+      return {
+        durationSec: Number.isFinite(rawDuration) ? rawDuration : 0,
+        hasAudio: Boolean(audioStream),
+        hasVideo: Boolean(videoStream),
+        videoCodec: videoStream?.codec_name ?? null,
+        audioCodec: audioStream?.codec_name ?? null,
+      };
+    } catch {
+      // Fall back to ffmpeg -i inspection if ffprobe fails or is unavailable
+    }
   }
-
-  const streams = data.streams || [];
-  const audioStream = streams.find((s) => s.codec_type === 'audio');
-  const videoStream = streams.find(
-    (s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1
-  );
-  const rawDuration =
-    Number(data.format?.duration) ||
-    Number(audioStream?.duration) ||
-    Number(videoStream?.duration) ||
-    0;
-
-  return {
-    durationSec: Number.isFinite(rawDuration) ? rawDuration : 0,
-    hasAudio: Boolean(audioStream),
-    hasVideo: Boolean(videoStream),
-    videoCodec: videoStream?.codec_name ?? null,
-    audioCodec: audioStream?.codec_name ?? null,
-  };
+  return probeViaFfmpegStderr(inputPath);
 }
 
 export async function extractAudio16kWav(
@@ -155,7 +213,7 @@ export async function extractAudio16kWav(
 ): Promise<void> {
   try {
     await runCommand(
-      FFMPEG_BIN,
+      getFfmpegBin(),
       [
         '-y',
         '-err_detect',
@@ -181,7 +239,7 @@ export async function extractAudio16kWav(
     if (err instanceof JobStoppedError) throw err;
     // Retry without explicit stream index in case container layout differs
     await runCommand(
-      FFMPEG_BIN,
+      getFfmpegBin(),
       [
         '-y',
         '-err_detect',
@@ -206,7 +264,7 @@ export async function extractAudio16kWav(
 
 export async function extractThumbnail(inputVideoPath: string, outputPngPath: string): Promise<boolean> {
   try {
-    await runCommand(FFMPEG_BIN, [
+    await runCommand(getFfmpegBin(), [
       '-y',
       '-ss',
       '00:00:01',
@@ -223,7 +281,7 @@ export async function extractThumbnail(inputVideoPath: string, outputPngPath: st
     return fs.existsSync(outputPngPath);
   } catch {
     try {
-      await runCommand(FFMPEG_BIN, [
+      await runCommand(getFfmpegBin(), [
         '-y',
         '-i',
         inputVideoPath,
@@ -284,7 +342,7 @@ export async function remuxVideoWithAudio(
   // Attempt 1: fast lossless video stream copy (-c:v copy)
   try {
     await runCommand(
-      FFMPEG_BIN,
+      getFfmpegBin(),
       [
         '-y',
         '-fflags',
@@ -317,7 +375,7 @@ export async function remuxVideoWithAudio(
   try {
     const videoArgs = buildVideoReencodeArgs(ext);
     await runCommand(
-      FFMPEG_BIN,
+      getFfmpegBin(),
       [
         '-y',
         '-err_detect',
@@ -350,7 +408,7 @@ export async function remuxVideoWithAudio(
   // Attempt 3: final universal fallback to H.264 + AAC .mp4
   const mp4Path = outputVideoPath.replace(/\.[^.]+$/, '.mp4');
   await runCommand(
-    FFMPEG_BIN,
+    getFfmpegBin(),
     [
       '-y',
       '-err_detect',
@@ -383,7 +441,7 @@ export async function encodeMp3FromWav(
   checkStop?: () => boolean
 ): Promise<void> {
   await runCommand(
-    FFMPEG_BIN,
+    getFfmpegBin(),
     ['-y', '-i', cleanWavPath, '-c:a', 'libmp3lame', '-b:a', '128k', outputMp3Path],
     checkStop
   );
