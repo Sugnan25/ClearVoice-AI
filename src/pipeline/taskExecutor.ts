@@ -76,9 +76,13 @@ async function runPipeline(taskId: string): Promise<void> {
     if (!probe.hasAudio) {
       throw new Error('The uploaded file does not contain an audio stream to enhance.');
     }
-    updateTask(taskId, { durationSec: probe.durationSec || null });
+    const effectiveKind = probe.hasVideo ? 'video' : 'audio';
+    updateTask(taskId, {
+      kind: effectiveKind,
+      durationSec: probe.durationSec || null,
+    });
 
-    if (initialTask.kind === 'video' && !initialTask.thumbnailRelPath) {
+    if (effectiveKind === 'video' && !initialTask.thumbnailRelPath) {
       const thumbRel = path.posix.join('thumbs', `${taskId}.png`);
       const thumbFull = path.join(THUMBS_DIR, `${taskId}.png`);
       const ok = await extractThumbnail(inputFullPath, thumbFull);
@@ -140,25 +144,25 @@ async function runPipeline(taskId: string): Promise<void> {
 
     if (checkStop()) throw new JobStoppedError();
 
-    // 5. Packaging: remux video (-c:v copy) or encode MP3 for audio-only
+    // 5. Packaging: remux video (-c:v copy with safe fallback) or encode MP3 for audio-only
     updateTask(taskId, {
       stage: 'PACKAGING',
       progress: 88,
       statusMessage:
-        initialTask.kind === 'video'
-          ? 'Remuxing enhanced audio into video stream (-c:v copy)…'
+        effectiveKind === 'video'
+          ? 'Remuxing enhanced audio into video stream…'
           : 'Encoding MP3 distribution copy from lossless WAV master…',
     });
 
     let outVideoRel: string | null = null;
     let outMp3Rel: string | null = null;
 
-    if (initialTask.kind === 'video') {
+    if (effectiveKind === 'video') {
       const origExt = path.extname(initialTask.originalFilename).toLowerCase();
       const targetExt = origExt === '.webm' || origExt === '.ogv' || origExt === '.mkv' ? origExt : '.mp4';
-      outVideoRel = path.posix.join('outputs', `${taskId}_clean${targetExt}`);
       const outVideoFull = path.join(OUTPUTS_DIR, `${taskId}_clean${targetExt}`);
-      await remuxVideoWithAudio(inputFullPath, cleanWavFull, outVideoFull, checkStop);
+      const actualOutVideoFull = await remuxVideoWithAudio(inputFullPath, cleanWavFull, outVideoFull, checkStop);
+      outVideoRel = path.posix.join('outputs', path.basename(actualOutVideoFull));
     } else {
       outMp3Rel = path.posix.join('outputs', `${taskId}_clean.mp3`);
       const outMp3Full = path.join(OUTPUTS_DIR, `${taskId}_clean.mp3`);
@@ -177,7 +181,7 @@ async function runPipeline(taskId: string): Promise<void> {
       outputAudioMp3RelPath: outMp3Rel,
       statusMessage: 'Enhancement complete.',
       metrics: {
-        inputKind: initialTask.kind,
+        inputKind: effectiveKind,
         sampleRate,
         durationSec: origSamples.length / sampleRate,
         noiseFloorBeforeDb: integrity?.noiseFloorBeforeDb ?? null,

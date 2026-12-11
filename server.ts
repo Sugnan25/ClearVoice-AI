@@ -73,6 +73,11 @@ function getMimeType(filePath: string): string {
     '.mpg': 'video/mpeg',
     '.3gp': 'video/3gpp',
     '.ogv': 'video/ogg',
+    '.m4v': 'video/x-m4v',
+    '.flv': 'video/x-flv',
+    '.ts': 'video/mp2t',
+    '.mts': 'video/mp2t',
+    '.m2ts': 'video/mp2t',
     '.mp3': 'audio/mpeg',
     '.wav': 'audio/wav',
     '.m4a': 'audio/mp4',
@@ -89,6 +94,55 @@ function getMimeType(filePath: string): string {
     '.png': 'image/png',
   };
   return map[ext] || 'application/octet-stream';
+}
+
+function createAndEnqueueTask(params: {
+  taskId: string;
+  originalFilename: string;
+  storedFilename: string;
+  kind: 'video' | 'audio';
+  fileSizeBytes: number;
+  rawAggressiveness: unknown;
+}): ProcessingTask {
+  const rawAgg = Number(params.rawAggressiveness ?? 0.88);
+  const aggressiveness = Number.isFinite(rawAgg)
+    ? Math.max(0.55, Math.min(0.98, rawAgg))
+    : 0.88;
+  const preset = resolvePreset(aggressiveness);
+  const title =
+    path.basename(params.originalFilename, path.extname(params.originalFilename)) || 'Untitled Recording';
+
+  const task: ProcessingTask = {
+    id: params.taskId,
+    title,
+    originalFilename: params.originalFilename,
+    kind: params.kind,
+    status: 'PENDING',
+    stage: 'QUEUED',
+    progress: 0,
+    statusMessage: 'Queued for processing…',
+    aggressiveness,
+    presetName: preset.name,
+    fileSizeBytes: params.fileSizeBytes,
+    durationSec: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    completedAt: null,
+    stopRequested: false,
+    workerActive: true,
+    errorMessage: null,
+    inputMediaRelPath: path.posix.join('uploads', params.storedFilename),
+    thumbnailRelPath: null,
+    originalWavRelPath: null,
+    outputVideoRelPath: null,
+    outputAudioRelPath: null,
+    outputAudioMp3RelPath: null,
+    metrics: null,
+  };
+
+  createTask(task);
+  enqueueTask(task.id);
+  return task;
 }
 
 function serializeTaskStatus(task: ProcessingTask) {
@@ -172,7 +226,7 @@ app.post('/', (req: Request, res: Response) => {
       return res.redirect(`/?error=${encodeURIComponent(msg)}`);
     }
 
-    const kind = classifyExtension(file.originalname);
+    const kind = classifyExtension(file.originalname, file.mimetype);
     if (!kind) {
       // Remove rejected file immediately
       fs.unlink(file.path, () => {});
@@ -181,51 +235,128 @@ app.post('/', (req: Request, res: Response) => {
       return res.redirect(`/?error=${encodeURIComponent(msg)}`);
     }
 
-    const rawAgg = Number(req.body?.aggressiveness ?? 0.88);
-    const aggressiveness = Number.isFinite(rawAgg)
-      ? Math.max(0.55, Math.min(0.98, rawAgg))
-      : 0.88;
-    const preset = resolvePreset(aggressiveness);
-
     const taskId = path.basename(file.filename, path.extname(file.filename));
-    const title = path.basename(file.originalname, path.extname(file.originalname)) || 'Untitled Recording';
-
-    const task: ProcessingTask = {
-      id: taskId,
-      title,
+    const task = createAndEnqueueTask({
+      taskId,
       originalFilename: file.originalname,
+      storedFilename: file.filename,
       kind,
-      status: 'PENDING',
-      stage: 'QUEUED',
-      progress: 0,
-      statusMessage: 'Queued for processing…',
-      aggressiveness,
-      presetName: preset.name,
       fileSizeBytes: file.size,
-      durationSec: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      completedAt: null,
-      stopRequested: false,
-      workerActive: true,
-      errorMessage: null,
-      inputMediaRelPath: path.posix.join('uploads', file.filename),
-      thumbnailRelPath: null,
-      originalWavRelPath: null,
-      outputVideoRelPath: null,
-      outputAudioRelPath: null,
-      outputAudioMp3RelPath: null,
-      metrics: null,
-    };
-
-    createTask(task);
-    enqueueTask(task.id);
+      rawAggressiveness: req.body?.aggressiveness,
+    });
 
     const redirectUrl = `/processing/${task.id}/`;
     if (wantsJson) {
       return res.status(201).json({ id: task.id, redirect_url: redirectUrl });
     }
     return res.redirect(redirectUrl);
+  });
+});
+
+// Chunked Upload API (bypasses proxy single-request body limits for large videos up to 2 GB)
+interface ChunkSession {
+  id: string;
+  originalFilename: string;
+  storedFilename: string;
+  filePath: string;
+  kind: 'video' | 'audio';
+  totalSize: number;
+  receivedBytes: number;
+  aggressiveness: unknown;
+}
+const chunkSessions = new Map<string, ChunkSession>();
+
+app.post('/api/upload/init', (req: Request, res: Response) => {
+  const filename = String(req.body?.filename || '').trim();
+  const mimeType = String(req.body?.mimeType || '').trim();
+  const totalSize = Number(req.body?.size || 0);
+  if (!filename) {
+    return res.status(400).json({ error: 'Missing filename.' });
+  }
+  if (!Number.isFinite(totalSize) || totalSize <= 0 || totalSize > MAX_UPLOAD_BYTES) {
+    return res
+      .status(400)
+      .json({ error: `File size exceeds the ${formatBytes(MAX_UPLOAD_BYTES)} server limit.` });
+  }
+  const kind = classifyExtension(filename, mimeType);
+  if (!kind) {
+    return res
+      .status(400)
+      .json({ error: `Unsupported file format (${path.extname(filename) || 'unknown'}).` });
+  }
+
+  const uploadId = crypto.randomUUID();
+  const ext = path.extname(filename).toLowerCase().replace(/[^a-z0-9.]/g, '') || '.bin';
+  const storedFilename = `${uploadId}${ext}`;
+  const filePath = path.join(UPLOADS_DIR, storedFilename);
+  fs.writeFileSync(filePath, Buffer.alloc(0));
+
+  chunkSessions.set(uploadId, {
+    id: uploadId,
+    originalFilename: filename,
+    storedFilename,
+    filePath,
+    kind,
+    totalSize,
+    receivedBytes: 0,
+    aggressiveness: req.body?.aggressiveness,
+  });
+
+  return res.status(201).json({ upload_id: uploadId });
+});
+
+app.post(
+  '/api/upload/chunk',
+  express.raw({ type: 'application/octet-stream', limit: '16mb' }),
+  (req: Request, res: Response) => {
+    const uploadId = String(req.query.upload_id || '');
+    const session = chunkSessions.get(uploadId);
+    if (!session) {
+      return res.status(404).json({ error: 'Upload session not found or expired.' });
+    }
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || buf.length === 0) {
+      return res.status(400).json({ error: 'Empty upload chunk.' });
+    }
+    if (session.receivedBytes + buf.length > MAX_UPLOAD_BYTES) {
+      chunkSessions.delete(uploadId);
+      fs.unlink(session.filePath, () => {});
+      return res
+        .status(400)
+        .json({ error: `File exceeds the ${formatBytes(MAX_UPLOAD_BYTES)} server limit.` });
+    }
+    fs.appendFileSync(session.filePath, buf);
+    session.receivedBytes += buf.length;
+    return res.json({ received_bytes: session.receivedBytes });
+  }
+);
+
+app.post('/api/upload/complete', (req: Request, res: Response) => {
+  const uploadId = String(req.body?.upload_id || '');
+  const session = chunkSessions.get(uploadId);
+  if (!session) {
+    return res.status(404).json({ error: 'Upload session not found.' });
+  }
+  chunkSessions.delete(uploadId);
+
+  const statSize = fs.existsSync(session.filePath) ? fs.statSync(session.filePath).size : 0;
+  if (statSize <= 0) {
+    fs.unlink(session.filePath, () => {});
+    return res.status(400).json({ error: 'Uploaded file is empty.' });
+  }
+
+  const task = createAndEnqueueTask({
+    taskId: session.id,
+    originalFilename: session.originalFilename,
+    storedFilename: session.storedFilename,
+    kind: session.kind,
+    fileSizeBytes: statSize,
+    rawAggressiveness: req.body?.aggressiveness ?? session.aggressiveness,
+  });
+
+  return res.status(201).json({
+    id: task.id,
+    redirect_url: `/processing/${task.id}/`,
   });
 });
 

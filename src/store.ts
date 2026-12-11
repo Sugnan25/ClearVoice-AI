@@ -4,11 +4,47 @@ import { MEDIA_ROOT, OUTPUTS_DIR, THUMBS_DIR, UPLOADS_DIR, WORK_DIR } from './co
 import type { ProcessingTask } from './types.js';
 
 const tasks = new Map<string, ProcessingTask>();
+const TASKS_DB_PATH = path.join(MEDIA_ROOT, 'tasks.json');
+
+function persistTasks(): void {
+  try {
+    const tmpPath = `${TASKS_DB_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(Array.from(tasks.values())), 'utf-8');
+    fs.renameSync(tmpPath, TASKS_DB_PATH);
+  } catch (err) {
+    console.warn('Failed to persist tasks:', err);
+  }
+}
+
+function loadTasksFromDisk(): void {
+  try {
+    if (!fs.existsSync(TASKS_DB_PATH)) return;
+    const raw = fs.readFileSync(TASKS_DB_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as ProcessingTask[];
+    if (!Array.isArray(parsed)) return;
+    let changed = false;
+    for (const t of parsed) {
+      if (!t || typeof t.id !== 'string') continue;
+      if (t.status === 'PROCESSING' || t.status === 'PENDING') {
+        t.status = 'FAILED';
+        t.workerActive = false;
+        t.errorMessage = 'Server restarted while processing — click Retry to run again.';
+        t.statusMessage = 'Interrupted by server restart.';
+        changed = true;
+      }
+      tasks.set(t.id, t);
+    }
+    if (changed) persistTasks();
+  } catch (err) {
+    console.warn('Failed to load persisted tasks:', err);
+  }
+}
 
 export function ensureMediaDirs(): void {
   for (const dir of [MEDIA_ROOT, UPLOADS_DIR, WORK_DIR, OUTPUTS_DIR, THUMBS_DIR]) {
     fs.mkdirSync(dir, { recursive: true });
   }
+  loadTasksFromDisk();
 }
 
 /**
@@ -40,6 +76,7 @@ export function safeUnlinkMedia(relPath: string | null | undefined): void {
 
 export function createTask(task: ProcessingTask): ProcessingTask {
   tasks.set(task.id, task);
+  persistTasks();
   return task;
 }
 
@@ -62,6 +99,7 @@ export function updateTask(id: string, patch: Partial<ProcessingTask>): Processi
     updatedAt: new Date().toISOString(),
   };
   tasks.set(id, updated);
+  persistTasks();
   return updated;
 }
 
@@ -92,5 +130,6 @@ export function deleteTaskAndFiles(id: string): boolean {
   safeUnlinkMedia(task.outputAudioRelPath);
   safeUnlinkMedia(task.outputAudioMp3RelPath);
   tasks.delete(id);
+  persistTasks();
   return true;
 }

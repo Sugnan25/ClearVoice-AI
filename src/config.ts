@@ -23,6 +23,11 @@ export const VIDEO_EXTENSIONS = [
   '.mpg',
   '.3gp',
   '.ogv',
+  '.m4v',
+  '.flv',
+  '.ts',
+  '.mts',
+  '.m2ts',
 ] as const;
 
 export const AUDIO_EXTENSIONS = [
@@ -88,10 +93,12 @@ export function resolvePreset(aggressiveness: number): DenoisePreset {
   return closest;
 }
 
-export function classifyExtension(filename: string): 'video' | 'audio' | null {
+export function classifyExtension(filename: string, mimeType?: string): 'video' | 'audio' | null {
   const ext = path.extname(filename).toLowerCase();
   if ((VIDEO_EXTENSIONS as readonly string[]).includes(ext)) return 'video';
   if ((AUDIO_EXTENSIONS as readonly string[]).includes(ext)) return 'audio';
+  if (mimeType?.startsWith('video/')) return 'video';
+  if (mimeType?.startsWith('audio/')) return 'audio';
   return null;
 }
 

@@ -42,6 +42,9 @@ export function runCommand(
     });
     child.stderr.on('data', (chunk: Buffer) => {
       stderr += chunk.toString('utf-8');
+      if (stderr.length > 32768) {
+        stderr = stderr.slice(-16384);
+      }
     });
 
     child.on('error', (err) => {
@@ -74,14 +77,27 @@ export async function probeMedia(inputPath: string): Promise<MediaProbeResult> {
     '-show_streams',
     inputPath,
   ]);
-  const data = JSON.parse(stdout) as {
+
+  let data: {
     format?: { duration?: string };
-    streams?: Array<{ codec_type?: string; codec_name?: string; duration?: string }>;
+    streams?: Array<{
+      codec_type?: string;
+      codec_name?: string;
+      duration?: string;
+      disposition?: { attached_pic?: number };
+    }>;
   };
+  try {
+    data = JSON.parse(stdout || '{}');
+  } catch {
+    throw new Error('Could not inspect the uploaded media file (unrecognized container or corrupt header).');
+  }
 
   const streams = data.streams || [];
   const audioStream = streams.find((s) => s.codec_type === 'audio');
-  const videoStream = streams.find((s) => s.codec_type === 'video');
+  const videoStream = streams.find(
+    (s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1
+  );
   const rawDuration =
     Number(data.format?.duration) ||
     Number(audioStream?.duration) ||
@@ -102,23 +118,55 @@ export async function extractAudio16kWav(
   outputWavPath: string,
   checkStop?: () => boolean
 ): Promise<void> {
-  await runCommand(
-    'ffmpeg',
-    [
-      '-y',
-      '-i',
-      inputPath,
-      '-vn',
-      '-ac',
-      '1',
-      '-ar',
-      '16000',
-      '-c:a',
-      'pcm_s16le',
-      outputWavPath,
-    ],
-    checkStop
-  );
+  try {
+    await runCommand(
+      'ffmpeg',
+      [
+        '-y',
+        '-err_detect',
+        'ignore_err',
+        '-i',
+        inputPath,
+        '-map',
+        '0:a:0',
+        '-vn',
+        '-sn',
+        '-dn',
+        '-ac',
+        '1',
+        '-ar',
+        '16000',
+        '-c:a',
+        'pcm_s16le',
+        outputWavPath,
+      ],
+      checkStop
+    );
+  } catch (err) {
+    if (err instanceof JobStoppedError) throw err;
+    // Retry without explicit stream index in case container layout differs
+    await runCommand(
+      'ffmpeg',
+      [
+        '-y',
+        '-err_detect',
+        'ignore_err',
+        '-i',
+        inputPath,
+        '-vn',
+        '-sn',
+        '-dn',
+        '-ac',
+        '1',
+        '-ar',
+        '16000',
+        '-c:a',
+        'pcm_s16le',
+        outputWavPath,
+      ],
+      checkStop
+    );
+  }
 }
 
 export async function extractThumbnail(inputVideoPath: string, outputPngPath: string): Promise<boolean> {
@@ -129,6 +177,8 @@ export async function extractThumbnail(inputVideoPath: string, outputPngPath: st
       '00:00:01',
       '-i',
       inputVideoPath,
+      '-map',
+      '0:V:0',
       '-vframes',
       '1',
       '-vf',
@@ -155,26 +205,123 @@ export async function extractThumbnail(inputVideoPath: string, outputPngPath: st
   }
 }
 
+function buildAudioEncodeArgs(ext: string): string[] {
+  if (ext === '.webm') {
+    return ['-c:a', 'libopus', '-ar', '48000', '-ac', '1', '-b:a', '128k'];
+  }
+  if (ext === '.ogv') {
+    return ['-c:a', 'libvorbis', '-ar', '44100', '-ac', '1', '-q:a', '5'];
+  }
+  return ['-c:a', 'aac', '-ar', '44100', '-ac', '1', '-b:a', '128k'];
+}
+
+function buildVideoReencodeArgs(ext: string): string[] {
+  if (ext === '.webm') {
+    return ['-c:v', 'libvpx', '-crf', '24', '-b:v', '1M', '-pix_fmt', 'yuv420p'];
+  }
+  if (ext === '.ogv') {
+    return ['-c:v', 'libtheora', '-q:v', '6'];
+  }
+  return [
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '20',
+    '-pix_fmt',
+    'yuv420p',
+    '-vf',
+    'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+  ];
+}
+
 export async function remuxVideoWithAudio(
   inputVideoPath: string,
   cleanWavPath: string,
   outputVideoPath: string,
   checkStop?: () => boolean
-): Promise<void> {
+): Promise<string> {
   const ext = path.extname(outputVideoPath).toLowerCase();
-  let audioArgs: string[];
-  if (ext === '.webm') {
-    audioArgs = ['-c:a', 'libopus', '-b:a', '128k'];
-  } else if (ext === '.ogv') {
-    audioArgs = ['-c:a', 'libvorbis', '-q:a', '5'];
-  } else {
-    audioArgs = ['-c:a', 'aac', '-b:a', '192k'];
+  const audioArgs = buildAudioEncodeArgs(ext);
+  const faststartArgs = ext === '.mp4' || ext === '.mov' || ext === '.m4v' ? ['-movflags', '+faststart'] : [];
+
+  // Attempt 1: fast lossless video stream copy (-c:v copy)
+  try {
+    await runCommand(
+      'ffmpeg',
+      [
+        '-y',
+        '-fflags',
+        '+genpts',
+        '-i',
+        inputVideoPath,
+        '-i',
+        cleanWavPath,
+        '-map',
+        '0:V:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'copy',
+        ...audioArgs,
+        ...faststartArgs,
+        '-shortest',
+        outputVideoPath,
+      ],
+      checkStop
+    );
+    return outputVideoPath;
+  } catch (copyErr) {
+    if (copyErr instanceof JobStoppedError) throw copyErr;
+    if (checkStop && checkStop()) throw new JobStoppedError();
+    console.warn(`Video stream-copy remux failed (${ext}), falling back to safe re-encode:`, copyErr);
   }
 
+  // Attempt 2: re-encode video cleanly into target container (handles WMV, AVI, odd codecs, broken DTS/PTS)
+  try {
+    const videoArgs = buildVideoReencodeArgs(ext);
+    await runCommand(
+      'ffmpeg',
+      [
+        '-y',
+        '-err_detect',
+        'ignore_err',
+        '-fflags',
+        '+genpts',
+        '-i',
+        inputVideoPath,
+        '-i',
+        cleanWavPath,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        ...videoArgs,
+        ...audioArgs,
+        ...faststartArgs,
+        '-shortest',
+        outputVideoPath,
+      ],
+      checkStop
+    );
+    return outputVideoPath;
+  } catch (reencodeErr) {
+    if (reencodeErr instanceof JobStoppedError) throw reencodeErr;
+    if (checkStop && checkStop()) throw new JobStoppedError();
+    if (ext === '.mp4') throw reencodeErr;
+  }
+
+  // Attempt 3: final universal fallback to H.264 + AAC .mp4
+  const mp4Path = outputVideoPath.replace(/\.[^.]+$/, '.mp4');
   await runCommand(
     'ffmpeg',
     [
       '-y',
+      '-err_detect',
+      'ignore_err',
+      '-fflags',
+      '+genpts',
       '-i',
       inputVideoPath,
       '-i',
@@ -183,16 +330,16 @@ export async function remuxVideoWithAudio(
       '0:v:0',
       '-map',
       '1:a:0',
-      '-c:v',
-      'copy',
-      ...audioArgs,
+      ...buildVideoReencodeArgs('.mp4'),
+      ...buildAudioEncodeArgs('.mp4'),
       '-movflags',
       '+faststart',
       '-shortest',
-      outputVideoPath,
+      mp4Path,
     ],
     checkStop
   );
+  return mp4Path;
 }
 
 export async function encodeMp3FromWav(
@@ -209,28 +356,35 @@ export async function encodeMp3FromWav(
 
 export function readWavPcm16(wavPath: string): { samples: Float64Array; sampleRate: number } {
   const buf = fs.readFileSync(wavPath);
-  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') {
+  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
     throw new Error('Invalid WAV file');
   }
-  const sampleRate = buf.readUInt32LE(24);
 
-  // Locate the 'data' chunk dynamically (FFmpeg sometimes writes LIST/INFO chunks before data)
+  let sampleRate = 16000;
+  let foundFmt = false;
   let offset = 12;
   let dataOffset = -1;
   let dataSize = 0;
+
   while (offset + 8 <= buf.length) {
     const chunkId = buf.toString('ascii', offset, offset + 4);
     const chunkSize = buf.readUInt32LE(offset + 4);
-    if (chunkId === 'data') {
+    if (chunkId === 'fmt ' && offset + 24 <= buf.length) {
+      sampleRate = buf.readUInt32LE(offset + 12);
+      foundFmt = true;
+    } else if (chunkId === 'data') {
       dataOffset = offset + 8;
       dataSize = Math.min(chunkSize, buf.length - dataOffset);
-      break;
+      if (foundFmt) break;
     }
     offset += 8 + chunkSize + (chunkSize % 2);
   }
 
-  if (dataOffset < 0) {
-    throw new Error('WAV data chunk not found');
+  if (!foundFmt || sampleRate <= 0) {
+    throw new Error('WAV format header not found or invalid sample rate');
+  }
+  if (dataOffset < 0 || dataSize < 2) {
+    throw new Error('No decodable audio samples found in the extracted audio track.');
   }
 
   const numSamples = Math.floor(dataSize / 2);

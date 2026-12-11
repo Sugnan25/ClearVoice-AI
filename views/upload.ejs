@@ -54,7 +54,7 @@
         type="file"
         id="video_file"
         name="video_file"
-        accept="video/*,audio/*,.mp4,.mov,.mkv,.webm,.avi,.wmv,.mpeg,.mpg,.3gp,.ogv,.mp3,.wav,.m4a,.aac,.flac,.ogg,.oga,.opus,.wma,.aiff,.aif,.amr,.mka"
+        accept="video/*,audio/*,.mp4,.mov,.mkv,.webm,.avi,.wmv,.mpeg,.mpg,.3gp,.ogv,.m4v,.flv,.ts,.mts,.m2ts,.mp3,.wav,.m4a,.aac,.flac,.ogg,.oga,.opus,.wma,.aiff,.aif,.amr,.mka"
         required
       />
       <div class="dropzone-icon">
@@ -259,8 +259,8 @@
       }
     });
 
-    // Real wire upload progress via XMLHttpRequest
-    form.addEventListener('submit', (e) => {
+    // Real wire upload progress (direct POST for <=16 MB, automatic chunked upload for larger videos)
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const file = fileInput.files && fileInput.files[0];
       if (!validateSelectedFile(file)) return;
@@ -274,6 +274,80 @@
       wrap.classList.remove('hidden');
       submitBtn.disabled = true;
 
+      const updateProgress = (loaded, total) => {
+        const pct = Math.min(100, Math.round((loaded / Math.max(1, total)) * 100));
+        fill.style.width = pct + '%';
+        pctEl.textContent = pct + '%';
+        barEl.setAttribute('aria-valuenow', String(pct));
+        lblEl.textContent =
+          pct >= 100
+            ? 'Upload complete — processing on the server…'
+            : `Uploading (${formatSize(loaded)} / ${formatSize(total)})…`;
+      };
+
+      const CHUNK_THRESHOLD = 16 * 1024 * 1024;
+      const CHUNK_SIZE = 8 * 1024 * 1024;
+
+      if (file.size > CHUNK_THRESHOLD) {
+        try {
+          lblEl.textContent = 'Initializing large upload…';
+          const initRes = await fetch('/api/upload/init', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              filename: file.name,
+              mimeType: file.type,
+              size: file.size,
+              aggressiveness: slider.value,
+            }),
+          });
+          const initData = await initRes.json().catch(() => ({}));
+          if (!initRes.ok || !initData.upload_id) {
+            throw new Error(initData.error || 'Could not initialize upload.');
+          }
+
+          let offset = 0;
+          while (offset < file.size) {
+            const end = Math.min(file.size, offset + CHUNK_SIZE);
+            const slice = file.slice(offset, end);
+            const chunkRes = await fetch(
+              `/api/upload/chunk?upload_id=${encodeURIComponent(initData.upload_id)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream', Accept: 'application/json' },
+                body: slice,
+              }
+            );
+            const chunkData = await chunkRes.json().catch(() => ({}));
+            if (!chunkRes.ok) {
+              throw new Error(chunkData.error || `Chunk upload failed (HTTP ${chunkRes.status}).`);
+            }
+            offset = end;
+            updateProgress(offset, file.size);
+          }
+
+          const completeRes = await fetch('/api/upload/complete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              upload_id: initData.upload_id,
+              aggressiveness: slider.value,
+            }),
+          });
+          const completeData = await completeRes.json().catch(() => ({}));
+          if (!completeRes.ok || !completeData.redirect_url) {
+            throw new Error(completeData.error || 'Could not finalize upload.');
+          }
+          window.location.href = completeData.redirect_url;
+          return;
+        } catch (err) {
+          fileError.textContent = err instanceof Error ? err.message : 'Upload failed.';
+          fileError.classList.remove('hidden');
+          submitBtn.disabled = false;
+          return;
+        }
+      }
+
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/', true);
       xhr.setRequestHeader('Accept', 'application/json');
@@ -281,14 +355,7 @@
 
       xhr.upload.addEventListener('progress', (evt) => {
         if (!evt.lengthComputable) return;
-        const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
-        fill.style.width = pct + '%';
-        pctEl.textContent = pct + '%';
-        barEl.setAttribute('aria-valuenow', String(pct));
-        lblEl.textContent =
-          pct >= 100
-            ? 'Upload complete — processing on the server…'
-            : `Uploading (${formatSize(evt.loaded)} / ${formatSize(evt.total)})…`;
+        updateProgress(evt.loaded, evt.total);
       });
 
       xhr.addEventListener('load', () => {
@@ -298,10 +365,13 @@
             window.location.href = data.redirect_url;
             return;
           }
-          fileError.textContent = data.error || 'Upload failed.';
+          fileError.textContent = data.error || `Upload failed (HTTP ${xhr.status}).`;
           fileError.classList.remove('hidden');
         } catch {
-          fileError.textContent = 'Unexpected server response during upload.';
+          fileError.textContent =
+            xhr.status === 413
+              ? 'File exceeded single-request proxy limit. Please retry.'
+              : `Unexpected server response during upload (HTTP ${xhr.status}).`;
           fileError.classList.remove('hidden');
         }
         submitBtn.disabled = false;
