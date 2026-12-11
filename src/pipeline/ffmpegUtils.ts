@@ -1,6 +1,41 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import ffmpegStatic from 'ffmpeg-static';
+import ffprobeStatic from 'ffprobe-static';
+
+function resolveMediaBinary(kind: 'ffmpeg' | 'ffprobe'): string {
+  const envOverride = kind === 'ffmpeg' ? process.env.FFMPEG_PATH : process.env.FFPROBE_PATH;
+  const bundledFfmpeg =
+    typeof ffmpegStatic === 'string'
+      ? ffmpegStatic
+      : (ffmpegStatic as unknown as { default?: string | null })?.default;
+  const bundledFfprobe =
+    typeof ffprobeStatic?.path === 'string'
+      ? ffprobeStatic.path
+      : (ffprobeStatic as unknown as { default?: { path?: string } })?.default?.path;
+
+  const candidates: Array<string | null | undefined> = [
+    envOverride,
+    kind === 'ffmpeg' ? bundledFfmpeg : bundledFfprobe,
+    `/usr/bin/${kind}`,
+    `/usr/local/bin/${kind}`,
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      try {
+        fs.chmodSync(candidate, 0o755);
+      } catch {
+        // ignore chmod errors on read-only mounts
+      }
+      return candidate;
+    }
+  }
+  return kind;
+}
+
+const FFMPEG_BIN = resolveMediaBinary('ffmpeg');
+const FFPROBE_BIN = resolveMediaBinary('ffprobe');
 
 export class JobStoppedError extends Error {
   constructor(message = 'Job stopped by user') {
@@ -68,7 +103,7 @@ export function runCommand(
 }
 
 export async function probeMedia(inputPath: string): Promise<MediaProbeResult> {
-  const { stdout } = await runCommand('ffprobe', [
+  const { stdout } = await runCommand(FFPROBE_BIN, [
     '-v',
     'quiet',
     '-print_format',
@@ -120,7 +155,7 @@ export async function extractAudio16kWav(
 ): Promise<void> {
   try {
     await runCommand(
-      'ffmpeg',
+      FFMPEG_BIN,
       [
         '-y',
         '-err_detect',
@@ -146,7 +181,7 @@ export async function extractAudio16kWav(
     if (err instanceof JobStoppedError) throw err;
     // Retry without explicit stream index in case container layout differs
     await runCommand(
-      'ffmpeg',
+      FFMPEG_BIN,
       [
         '-y',
         '-err_detect',
@@ -171,7 +206,7 @@ export async function extractAudio16kWav(
 
 export async function extractThumbnail(inputVideoPath: string, outputPngPath: string): Promise<boolean> {
   try {
-    await runCommand('ffmpeg', [
+    await runCommand(FFMPEG_BIN, [
       '-y',
       '-ss',
       '00:00:01',
@@ -188,7 +223,7 @@ export async function extractThumbnail(inputVideoPath: string, outputPngPath: st
     return fs.existsSync(outputPngPath);
   } catch {
     try {
-      await runCommand('ffmpeg', [
+      await runCommand(FFMPEG_BIN, [
         '-y',
         '-i',
         inputVideoPath,
@@ -249,7 +284,7 @@ export async function remuxVideoWithAudio(
   // Attempt 1: fast lossless video stream copy (-c:v copy)
   try {
     await runCommand(
-      'ffmpeg',
+      FFMPEG_BIN,
       [
         '-y',
         '-fflags',
@@ -282,7 +317,7 @@ export async function remuxVideoWithAudio(
   try {
     const videoArgs = buildVideoReencodeArgs(ext);
     await runCommand(
-      'ffmpeg',
+      FFMPEG_BIN,
       [
         '-y',
         '-err_detect',
@@ -315,7 +350,7 @@ export async function remuxVideoWithAudio(
   // Attempt 3: final universal fallback to H.264 + AAC .mp4
   const mp4Path = outputVideoPath.replace(/\.[^.]+$/, '.mp4');
   await runCommand(
-    'ffmpeg',
+    FFMPEG_BIN,
     [
       '-y',
       '-err_detect',
@@ -348,7 +383,7 @@ export async function encodeMp3FromWav(
   checkStop?: () => boolean
 ): Promise<void> {
   await runCommand(
-    'ffmpeg',
+    FFMPEG_BIN,
     ['-y', '-i', cleanWavPath, '-c:a', 'libmp3lame', '-b:a', '128k', outputMp3Path],
     checkStop
   );
