@@ -1,0 +1,49 @@
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a href="/" class="brand">
+      <img src="/icon.svg" alt="" />
+      <span>ClearVoice AI</span>
+    </a>
+
+    <nav class="desktop-nav" aria-label="Main navigation">
+      <a href="/" class="nav-link <%= currentPath === '/' ? 'active' : '' %>">Enhance</a>
+      <a href="/library/" class="nav-link <%= currentPath.startsWith('/library') ? 'active' : '' %>">My Recordings</a>
+      <a href="/offline-studio" class="nav-link <%= currentPath === '/offline-studio' ? 'active' : '' %>">Offline Studio</a>
+    </nav>
+
+    <div class="topbar-actions">
+      <button type="button" id="pwa-install-btn" class="icon-btn" title="Install ClearVoice AI as a mobile or desktop app">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a3 3 0 003 3h10a3 3 0 003-3v-2m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+        </svg>
+        <span class="hide-sm">Install App</span>
+      </button>
+
+      <a href="/download-app-folder" id="download-app-btn" class="icon-btn" title="Download self-contained offline app folder (.zip) — no deployment needed">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/>
+        </svg>
+        <span class="hide-sm">App Folder</span>
+      </a>
+
+      <button type="button" id="notify-bell-btn" class="icon-btn" aria-label="Toggle finish alert notifications" title="Alert when a job finishes">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+        </svg>
+      </button>
+
+      <button type="button" id="theme-toggle-btn" class="icon-btn" aria-label="Toggle color theme" title="Switch light/dark theme">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+        </svg>
+        <span class="theme-label hide-sm">Light</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="offline-banner" class="offline-banner hidden" role="status">
+    <span>You are offline — server video remuxing is paused.</span>
+    <a href="/offline-studio" class="btn btn-secondary btn-sm">Open Offline Device Studio</a>
+  </div>
+</header>
+<main id="main-content" class="container">

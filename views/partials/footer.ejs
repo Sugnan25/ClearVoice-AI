@@ -1,0 +1,62 @@
+</main>
+
+<!-- Mobile App Bottom Navigation -->
+<nav class="mobile-bottom-nav" aria-label="Mobile app navigation">
+  <a href="/" class="mobile-tab <%= currentPath === '/' ? 'active' : '' %>">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v12m0-12l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+    </svg>
+    <span>Enhance</span>
+  </a>
+  <a href="/library/" class="mobile-tab <%= currentPath.startsWith('/library') ? 'active' : '' %>">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/>
+    </svg>
+    <span>Recordings</span>
+  </a>
+  <a href="/offline-studio" class="mobile-tab <%= currentPath === '/offline-studio' ? 'active' : '' %>">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+    </svg>
+    <span>Offline</span>
+  </a>
+  <button type="button" id="mobile-get-app-tab" class="mobile-tab">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+    </svg>
+    <span>Get App</span>
+  </button>
+</nav>
+
+<!-- Shared Confirmation Modal -->
+<div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+  <div class="modal-panel">
+    <h3 id="confirm-modal-title">Confirm Action</h3>
+    <p id="confirm-modal-message" class="subtitle" style="margin-bottom: 18px;"></p>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" id="confirm-modal-cancel" class="btn btn-secondary">Cancel</button>
+      <button type="button" id="confirm-modal-ok" class="btn btn-danger">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- Mobile Install & Portable App Folder Modal -->
+<div id="ios-install-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+  <div class="modal-panel">
+    <h3 id="install-modal-title">Get ClearVoice AI on Mobile</h3>
+    <p id="install-guide-text" class="subtitle" style="margin-bottom: 16px;"></p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <button type="button" id="modal-native-install-btn" class="btn btn-primary hidden">Install App Now</button>
+      <a href="/download-app-folder" class="btn btn-primary">Download Portable App Folder (.zip)</a>
+      <a href="/offline-studio" class="btn btn-secondary">Open In-Browser Offline Studio</a>
+      <button type="button" id="ios-install-close" class="btn btn-secondary">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+<script src="/js/app.js"></script>
+</body>
+</html>

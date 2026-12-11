@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title><%= typeof pageTitle !== 'undefined' ? pageTitle : 'ClearVoice AI' %></title>
+  <meta name="description" content="Video and audio speech enhancement application that removes background noise, electrical hum, fan/AC disturbance, and room rumble while strictly preserving the speaker's natural voice." />
+  <meta property="og:title" content="ClearVoice AI" />
+  <meta property="og:description" content="Remove background noise, electrical hum, fan/AC disturbance, and room rumble from video and audio recordings while keeping the natural voice." />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ClearVoice" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('clearvoice-theme');
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'dark'));
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body data-toast="<%= typeof toast !== 'undefined' && toast ? toast : '' %>" data-error="<%= typeof error !== 'undefined' && error ? error : '' %>">
+  <a href="#main-content" class="skip-link">Skip to main content</a>

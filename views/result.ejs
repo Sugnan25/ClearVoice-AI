@@ -1,0 +1,320 @@
+<%- include('partials/head') %>
+<%- include('partials/header') %>
+
+<div class="page-header">
+  <div>
+    <h1><%= task.title %></h1>
+    <p class="subtitle">
+      <%= task.kind === 'audio' ? 'Audio Recording' : 'Video Recording' %> • <%= task.presetName %> • <%= formatDuration(task.durationSec) %> • <%= formatBytes(task.fileSizeBytes) %>
+    </p>
+  </div>
+  <div style="display:flex; flex-wrap:wrap; gap:8px;">
+    <a href="/" class="btn btn-secondary btn-sm">Enhance Another</a>
+    <form
+      method="post"
+      action="/tasks/<%= task.id %>/delete/"
+      data-confirm="Delete &quot;<%= task.title %>&quot; and all its enhanced files?"
+      data-confirm-title="Delete Recording"
+    >
+      <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+    </form>
+  </div>
+</div>
+
+<!-- Before / After Comparison -->
+<section class="card">
+  <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+    <h2 style="margin:0;">Before &amp; After Comparison</h2>
+    <div class="sync-bar" style="margin:0;">
+      <button type="button" id="sync-play-btn" class="btn btn-primary btn-sm">Play Both in Sync</button>
+      <button type="button" id="sync-pause-btn" class="btn btn-secondary btn-sm">Pause Both</button>
+      <button type="button" id="swap-mute-btn" class="btn btn-secondary btn-sm">Hear: Enhanced</button>
+    </div>
+  </div>
+
+  <div class="compare-grid">
+    <div class="media-box">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+        <strong>Original Recording</strong>
+        <span class="badge">Unprocessed</span>
+      </div>
+      <% if (task.kind === 'video') { %>
+        <video id="orig-player" controls playsinline preload="metadata" src="/media/task/<%= task.id %>/input"></video>
+      <% } else { %>
+        <audio id="orig-player" controls preload="metadata" src="/media/task/<%= task.id %>/input"></audio>
+      <% } %>
+    </div>
+
+    <div class="media-box">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+        <strong>ClearVoice Enhanced</strong>
+        <span class="badge badge-ok">Cleaned</span>
+      </div>
+      <% if (task.kind === 'video' && task.outputVideoRelPath) { %>
+        <video id="clean-player" controls playsinline preload="metadata" src="/media/task/<%= task.id %>/video"></video>
+      <% } else if (task.outputAudioMp3RelPath) { %>
+        <audio id="clean-player" controls preload="metadata" src="/media/task/<%= task.id %>/mp3"></audio>
+      <% } else { %>
+        <audio id="clean-player" controls preload="metadata" src="/media/task/<%= task.id %>/wav"></audio>
+      <% } %>
+    </div>
+  </div>
+
+  <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:16px;">
+    <% if (task.kind === 'video' && task.outputVideoRelPath) { %>
+      <a href="/media/task/<%= task.id %>/video?dl=1" class="btn btn-primary">Download Enhanced Video</a>
+    <% } %>
+    <% if (task.outputAudioMp3RelPath) { %>
+      <a href="/media/task/<%= task.id %>/mp3?dl=1" class="btn btn-primary">Download Enhanced MP3</a>
+    <% } %>
+    <% if (task.outputAudioRelPath) { %>
+      <a href="/media/task/<%= task.id %>/wav?dl=1" class="btn btn-secondary">Download Lossless WAV Master (16 kHz)</a>
+    <% } %>
+  </div>
+</section>
+
+<!-- Evidence Panel: What Actually Changed -->
+<% const integrity = task.metrics && task.metrics.integrity; %>
+<section class="card">
+  <h2>What Actually Changed</h2>
+  <p class="subtitle" style="margin-bottom:16px;">
+    Measured directly by comparing the original audio against the enhanced track (first <%= integrity ? integrity.analyzedSeconds : 60 %>s).
+  </p>
+
+  <% if (integrity && integrity.refusalReason) { %>
+    <div class="alert alert-info" style="margin-bottom:16px;">
+      <strong>Measurement note:</strong> <%= integrity.refusalReason %>
+    </div>
+  <% } %>
+
+  <div class="stats-grid">
+    <div class="stat-tile">
+      <div class="stat-label">Noise Floor Before</div>
+      <div class="stat-value">
+        <%= integrity && integrity.noiseFloorBeforeDb !== null ? integrity.noiseFloorBeforeDb + ' dB' : 'N/A' %>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-label">Noise Floor After</div>
+      <div class="stat-value" style="color:var(--ok);">
+        <%= integrity && integrity.noiseFloorAfterDb !== null ? integrity.noiseFloorAfterDb + ' dB' : 'N/A' %>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-label">Background Removed</div>
+      <div class="stat-value" style="color:var(--accent);">
+        <%= integrity && integrity.noiseDropDb !== null ? '-' + integrity.noiseDropDb + ' dB' : 'N/A' %>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-label">Voice Pitch Preserved</div>
+      <div class="stat-value">
+        <%= integrity && integrity.pitchAgreementPct !== null ? integrity.pitchAgreementPct + '%' : 'N/A' %>
+      </div>
+    </div>
+  </div>
+
+  <% if (integrity && integrity.bands && integrity.bands.length > 0) { %>
+    <div class="band-table-wrap">
+      <table class="band-table">
+        <thead>
+          <tr>
+            <th>Frequency Band</th>
+            <th>Range</th>
+            <th>Before</th>
+            <th>After</th>
+            <th>Change</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% integrity.bands.forEach((b) => { %>
+            <tr>
+              <td><strong><%= b.label %></strong></td>
+              <td><%= b.rangeLabel %></td>
+              <td><%= b.beforeDb %> dB</td>
+              <td><%= b.afterDb %> dB</td>
+              <td>
+                <span class="badge <%= b.changeDb < -1 ? 'badge-ok' : '' %>">
+                  <%= b.changeDb > 0 ? '+' + b.changeDb : b.changeDb %> dB
+                </span>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<!-- Shareable 1200x630 Result Card -->
+<section class="card">
+  <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <div>
+      <h2 style="margin:0;">Shareable Result Card</h2>
+      <p class="subtitle" style="margin:2px 0 0; font-size:0.86rem;">Rendered locally in your browser (1200×630 PNG) — nothing is stored or uploaded.</p>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button type="button" id="download-card-btn" class="btn btn-secondary btn-sm">Download PNG Card</button>
+      <button type="button" id="share-card-btn" class="btn btn-primary btn-sm">Share Card</button>
+    </div>
+  </div>
+  <canvas id="result-share-canvas" width="1200" height="630" class="share-canvas"></canvas>
+</section>
+
+<script id="integrity-payload" type="application/json"><%- JSON.stringify({
+  title: task.title,
+  preset: task.presetName,
+  duration: formatDuration(task.durationSec),
+  noiseBefore: integrity ? integrity.noiseFloorBeforeDb : null,
+  noiseAfter: integrity ? integrity.noiseFloorAfterDb : null,
+  noiseDrop: integrity ? integrity.noiseDropDb : null,
+  pitchPct: integrity ? integrity.pitchAgreementPct : null,
+  waveformBefore: integrity ? integrity.waveformBefore : [],
+  waveformAfter: integrity ? integrity.waveformAfter : []
+}) %></script>
+
+<script>
+  (function () {
+    const orig = document.getElementById('orig-player');
+    const clean = document.getElementById('clean-player');
+    const playBtn = document.getElementById('sync-play-btn');
+    const pauseBtn = document.getElementById('sync-pause-btn');
+    const swapBtn = document.getElementById('swap-mute-btn');
+
+    let hearClean = true;
+    function applyMuteState() {
+      if (!orig || !clean) return;
+      orig.muted = hearClean;
+      clean.muted = !hearClean;
+      swapBtn.textContent = hearClean ? 'Hear: Enhanced (Tap for Original)' : 'Hear: Original (Tap for Enhanced)';
+    }
+
+    if (orig && clean) {
+      applyMuteState();
+      swapBtn.addEventListener('click', () => {
+        hearClean = !hearClean;
+        applyMuteState();
+      });
+      playBtn.addEventListener('click', async () => {
+        const t = clean.currentTime || orig.currentTime || 0;
+        orig.currentTime = t;
+        clean.currentTime = t;
+        await Promise.allSettled([orig.play(), clean.play()]);
+      });
+      pauseBtn.addEventListener('click', () => {
+        orig.pause();
+        clean.pause();
+      });
+    }
+
+    // Draw 1200x630 Shareable Result Card
+    const payload = JSON.parse(document.getElementById('integrity-payload').textContent || '{}');
+    const canvas = document.getElementById('result-share-canvas');
+    const ctx = canvas.getContext('2d');
+
+    function drawShareCard() {
+      const w = 1200, h = 630;
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#0b1120');
+      grad.addColorStop(1, '#1e293b');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle border
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(24, 24, w - 48, h - 48);
+
+      // Header
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 24px system-ui, sans-serif';
+      ctx.fillText('CLEARVOICE AI • SPEECH ENHANCEMENT REPORT', 64, 88);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 44px system-ui, sans-serif';
+      const titleText = (payload.title || 'Recording').slice(0, 34);
+      ctx.fillText(titleText, 64, 152);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '24px system-ui, sans-serif';
+      ctx.fillText(`Preset: ${payload.preset || 'Balanced'}  •  Duration: ${payload.duration || '—'}`, 64, 196);
+
+      // Metrics row
+      const cards = [
+        { label: 'NOISE REDUCTION', val: payload.noiseDrop !== null ? `-${payload.noiseDrop} dB` : 'Cleaned', color: '#38bdf8' },
+        { label: 'NOISE FLOOR', val: payload.noiseBefore !== null ? `${payload.noiseBefore} → ${payload.noiseAfter} dB` : 'Reduced', color: '#22c55e' },
+        { label: 'VOICE PRESERVED', val: payload.pitchPct !== null ? `${payload.pitchPct}% pitch match` : 'Natural voice', color: '#f8fafc' },
+      ];
+      cards.forEach((c, idx) => {
+        const x = 64 + idx * 365;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.fillRect(x, 235, 340, 128);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, 235, 340, 128);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = 'bold 16px system-ui, sans-serif';
+        ctx.fillText(c.label, x + 22, 274);
+        ctx.fillStyle = c.color;
+        ctx.font = 'bold 30px system-ui, sans-serif';
+        ctx.fillText(c.val, x + 22, 326);
+      });
+
+      // Waveform Strip
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 18px system-ui, sans-serif';
+      ctx.fillText('WAVEFORM COMPARISON (ORIGINAL GREY vs ENHANCED CYAN)', 64, 412);
+
+      const wfB = payload.waveformBefore || [];
+      const wfA = payload.waveformAfter || [];
+      const barCount = Math.max(wfB.length, wfA.length, 60);
+      const startX = 64, availW = w - 128, baseY = 505;
+      const slot = availW / barCount;
+
+      for (let i = 0; i < barCount; i++) {
+        const x = startX + i * slot;
+        const vb = (wfB[i] || 0.15) * 68;
+        const va = (wfA[i] || 0.1) * 68;
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.fillRect(x, baseY - vb, Math.max(4, slot - 4), vb * 2);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(x, baseY - va, Math.max(4, slot - 4), va * 2);
+      }
+    }
+
+    drawShareCard();
+
+    document.getElementById('download-card-btn').addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = (payload.title || 'clearvoice') + '_report.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    });
+
+    document.getElementById('share-card-btn').addEventListener('click', () => {
+      canvas.toBlob(async (blob) => {
+        if (!blob) return;
+        const file = new File([blob], 'clearvoice_report.png', { type: 'image/png' });
+        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              title: 'ClearVoice AI Enhancement Report',
+              text: `${payload.title}: cleaned with ClearVoice AI`,
+              files: [file],
+            });
+            return;
+          } catch {
+            // user cancelled
+          }
+        }
+        const link = document.createElement('a');
+        link.download = (payload.title || 'clearvoice') + '_report.png';
+        link.href = URL.createObjectURL(blob);
+        link.click();
+        if (window.clearvoiceToast) window.clearvoiceToast('Downloaded PNG result card.', 'ok');
+      }, 'image/png');
+    });
+  })();
+</script>
+
+<%- include('partials/footer') %>

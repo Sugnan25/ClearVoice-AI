@@ -1,0 +1,196 @@
+<%- include('partials/head') %>
+<%- include('partials/header') %>
+
+<div class="page-header">
+  <div>
+    <h1>My Recordings</h1>
+    <p class="subtitle">Finished recordings with measured noise reduction, downloads, search, and bulk management.</p>
+  </div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    <a href="/" class="btn btn-primary btn-sm">+ New Recording</a>
+    <% if (tasks && tasks.length > 0) { %>
+      <form
+        method="post"
+        action="/library/delete-all/"
+        data-confirm="Delete ALL finished recordings and remove their files from disk?"
+        data-confirm-title="Clear All Recordings"
+      >
+        <button type="submit" class="btn btn-danger btn-sm">Delete All</button>
+      </form>
+    <% } %>
+  </div>
+</div>
+
+<% if (activeTasks && activeTasks.length > 0) { %>
+<section class="card" aria-label="Active jobs">
+  <h2 style="margin-bottom:12px;">In Progress (<%= activeTasks.length %>)</h2>
+  <div style="display:flex; flex-direction:column; gap:10px;">
+    <% activeTasks.forEach((job) => { %>
+      <div class="active-job-row">
+        <div style="flex:1; min-width:0;">
+          <strong><%= job.title %></strong>
+          <span class="badge badge-accent"><%= job.progress %>%</span>
+          <div class="subtitle" style="font-size:0.84rem;"><%= job.statusMessage %></div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <a href="/processing/<%= job.id %>/" class="btn btn-secondary btn-sm">Progress</a>
+          <form method="post" action="/tasks/<%= job.id %>/stop/" data-stop-task-id="<%= job.id %>">
+            <input type="hidden" name="next" value="/library/" />
+            <button type="submit" class="btn btn-danger btn-sm">Stop</button>
+          </form>
+        </div>
+      </div>
+    <% }) %>
+  </div>
+</section>
+<% } %>
+
+<section class="card">
+  <form method="get" action="/library/" class="filter-bar">
+    <input
+      type="search"
+      name="q"
+      class="input"
+      placeholder="Search recordings by name or preset…"
+      value="<%= filters.q %>"
+      aria-label="Search recordings"
+    />
+    <select name="kind" class="select" aria-label="Filter by media type">
+      <option value="all" <%= filters.kind === 'all' ? 'selected' : '' %>>All Media</option>
+      <option value="video" <%= filters.kind === 'video' ? 'selected' : '' %>>Video Only</option>
+      <option value="audio" <%= filters.kind === 'audio' ? 'selected' : '' %>>Audio Only</option>
+    </select>
+    <select name="status" class="select" aria-label="Filter by status">
+      <option value="COMPLETED" <%= filters.status === 'COMPLETED' ? 'selected' : '' %>>Finished Only</option>
+      <option value="all" <%= filters.status === 'all' ? 'selected' : '' %>>All Statuses</option>
+      <option value="STOPPED" <%= filters.status === 'STOPPED' ? 'selected' : '' %>>Stopped</option>
+      <option value="FAILED" <%= filters.status === 'FAILED' ? 'selected' : '' %>>Failed</option>
+    </select>
+    <select name="sort" class="select" aria-label="Sort recordings">
+      <option value="newest" <%= filters.sort === 'newest' ? 'selected' : '' %>>Newest First</option>
+      <option value="oldest" <%= filters.sort === 'oldest' ? 'selected' : '' %>>Oldest First</option>
+      <option value="noise" <%= filters.sort === 'noise' ? 'selected' : '' %>>Most Noise Removed</option>
+      <option value="size" <%= filters.sort === 'size' ? 'selected' : '' %>>Largest File</option>
+    </select>
+    <button type="submit" class="btn btn-secondary">Apply</button>
+  </form>
+</section>
+
+<% if (!tasks || tasks.length === 0) { %>
+  <section class="card" style="text-align:center; padding:40px 20px;">
+    <h2>No recordings match this view</h2>
+    <p class="subtitle">Upload a video or audio recording to get started, or reset your filters.</p>
+    <div style="margin-top:16px; display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+      <a href="/" class="btn btn-primary">Upload Recording</a>
+      <a href="/library/" class="btn btn-secondary">Reset Filters</a>
+    </div>
+  </section>
+<% } else { %>
+  <form
+    id="bulk-delete-form"
+    method="post"
+    action="/library/bulk-delete/"
+    data-confirm="Delete the selected recordings and their files?"
+    data-confirm-title="Bulk Delete Recordings"
+  >
+    <div id="bulk-bar" class="card hidden" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:14px 18px;">
+      <span id="bulk-count" style="font-weight:600;">0 selected</span>
+      <button type="submit" class="btn btn-danger btn-sm">Delete Selected</button>
+    </div>
+
+    <div class="library-grid">
+      <% tasks.forEach((item) => { %>
+        <article class="video-card">
+          <% if (item.kind === 'video') { %>
+            <div class="video-thumb">
+              <% if (item.thumbnailRelPath) { %>
+                <img src="/media/task/<%= item.id %>/thumb" alt="<%= item.title %> thumbnail" loading="lazy" />
+              <% } else { %>
+                <span class="subtitle">Video Recording</span>
+              <% } %>
+            </div>
+          <% } else { %>
+            <div class="video-thumb" style="padding:16px; flex-direction:column; gap:8px;">
+              <span class="badge badge-accent">Audio Recording</span>
+              <% if (item.status === 'COMPLETED' && (item.outputAudioMp3RelPath || item.outputAudioRelPath)) { %>
+                <audio controls preload="none" style="width:100%;" src="/media/task/<%= item.id %>/<%= item.outputAudioMp3RelPath ? 'mp3' : 'wav' %>"></audio>
+              <% } %>
+            </div>
+          <% } %>
+
+          <div class="video-card-body">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.84rem; cursor:pointer;">
+                <% if (item.status !== 'PROCESSING' && item.status !== 'PENDING') { %>
+                  <input type="checkbox" name="task_ids" value="<%= item.id %>" class="bulk-checkbox" />
+                  <span>Select</span>
+                <% } %>
+              </label>
+              <span class="badge <%= item.status === 'COMPLETED' ? 'badge-ok' : item.status === 'FAILED' ? 'badge-danger' : 'badge-warn' %>">
+                <%= item.status %>
+              </span>
+            </div>
+
+            <h3 style="margin:0; word-break:break-word;"><%= item.title %></h3>
+
+            <div class="subtitle" style="font-size:0.84rem; margin:0;">
+              <%= item.presetName %> • <%= formatDuration(item.durationSec) %> • <%= formatBytes(item.fileSizeBytes) %>
+            </div>
+
+            <% if (item.metrics) { %>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <% if (item.metrics.noiseReductionDb !== null) { %>
+                  <span class="badge badge-ok">-<%= item.metrics.noiseReductionDb %> dB noise</span>
+                <% } %>
+                <% if (item.metrics.pitchAgreementPct !== null) { %>
+                  <span class="badge"><%= item.metrics.pitchAgreementPct %>% pitch match</span>
+                <% } %>
+              </div>
+            <% } %>
+
+            <div class="video-card-actions">
+              <% if (item.status === 'COMPLETED') { %>
+                <a href="/result/<%= item.id %>/" class="btn btn-primary btn-sm" style="flex:1;">Open</a>
+              <% } else if (item.status === 'STOPPED' || item.status === 'FAILED') { %>
+                <form method="post" action="/tasks/<%= item.id %>/retry/" style="flex:1;">
+                  <button type="submit" class="btn btn-primary btn-sm btn-block">Retry</button>
+                </form>
+              <% } else { %>
+                <a href="/processing/<%= item.id %>/" class="btn btn-secondary btn-sm" style="flex:1;">Progress</a>
+              <% } %>
+
+              <% if (item.status !== 'PROCESSING' && item.status !== 'PENDING') { %>
+                <form
+                  method="post"
+                  action="/tasks/<%= item.id %>/delete/"
+                  data-confirm="Delete &quot;<%= item.title %>&quot;?"
+                  data-confirm-title="Delete Recording"
+                >
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+              <% } %>
+            </div>
+          </div>
+        </article>
+      <% }) %>
+    </div>
+  </form>
+<% } %>
+
+<script>
+  (function () {
+    const boxes = document.querySelectorAll('.bulk-checkbox');
+    const bar = document.getElementById('bulk-bar');
+    const countEl = document.getElementById('bulk-count');
+    function syncBulk() {
+      const checked = Array.from(boxes).filter((b) => b.checked).length;
+      if (bar && countEl) {
+        bar.classList.toggle('hidden', checked === 0);
+        countEl.textContent = checked + ' selected';
+      }
+    }
+    boxes.forEach((b) => b.addEventListener('change', syncBulk));
+  })();
+</script>
+
+<%- include('partials/footer') %>
