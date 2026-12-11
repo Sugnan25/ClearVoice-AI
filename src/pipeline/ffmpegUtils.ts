@@ -209,8 +209,10 @@ export async function probeMedia(inputPath: string): Promise<MediaProbeResult> {
 export async function extractAudio16kWav(
   inputPath: string,
   outputWavPath: string,
-  checkStop?: () => boolean
+  checkStop?: () => boolean,
+  sampleRate = 16000
 ): Promise<void> {
+  const sr = String(sampleRate);
   try {
     await runCommand(
       getFfmpegBin(),
@@ -228,7 +230,7 @@ export async function extractAudio16kWav(
         '-ac',
         '1',
         '-ar',
-        '16000',
+        sr,
         '-c:a',
         'pcm_s16le',
         outputWavPath,
@@ -252,7 +254,7 @@ export async function extractAudio16kWav(
         '-ac',
         '1',
         '-ar',
-        '16000',
+        sr,
         '-c:a',
         'pcm_s16le',
         outputWavPath,
@@ -260,6 +262,14 @@ export async function extractAudio16kWav(
       checkStop
     );
   }
+}
+
+export async function extractAudio48kWav(
+  inputPath: string,
+  outputWavPath: string,
+  checkStop?: () => boolean
+): Promise<void> {
+  await extractAudio16kWav(inputPath, outputWavPath, checkStop, 48000);
 }
 
 export async function extractThumbnail(inputVideoPath: string, outputPngPath: string): Promise<boolean> {
@@ -303,9 +313,9 @@ function buildAudioEncodeArgs(ext: string): string[] {
     return ['-c:a', 'libopus', '-ar', '48000', '-ac', '1', '-b:a', '128k'];
   }
   if (ext === '.ogv') {
-    return ['-c:a', 'libvorbis', '-ar', '44100', '-ac', '1', '-q:a', '5'];
+    return ['-c:a', 'libvorbis', '-ar', '48000', '-ac', '1', '-q:a', '5'];
   }
-  return ['-c:a', 'aac', '-ar', '44100', '-ac', '1', '-b:a', '128k'];
+  return ['-c:a', 'aac', '-ar', '48000', '-ac', '1', '-b:a', '160k'];
 }
 
 function buildVideoReencodeArgs(ext: string): string[] {

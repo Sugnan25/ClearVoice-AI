@@ -68,7 +68,7 @@
       <a href="/media/task/<%= task.id %>/mp3?dl=1" class="btn btn-primary">Download Enhanced MP3</a>
     <% } %>
     <% if (task.outputAudioRelPath) { %>
-      <a href="/media/task/<%= task.id %>/wav?dl=1" class="btn btn-secondary">Download Lossless WAV Master (16 kHz)</a>
+      <a href="/media/task/<%= task.id %>/wav?dl=1" class="btn btn-secondary">Download Lossless WAV Master (<%= task.metrics && task.metrics.sampleRate ? Math.round(task.metrics.sampleRate / 1000) : 16 %> kHz)</a>
     <% } %>
   </div>
 </section>

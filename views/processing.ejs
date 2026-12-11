@@ -36,7 +36,7 @@
       const stages = [
         { key: 'DECODE', title: '1. Decode', desc: task.kind === 'audio' ? 'Decode audio stream' : 'Extract 16 kHz audio' },
         { key: 'PROFILING', title: '2. Profiling', desc: 'Rumble, hum & noise floor' },
-        { key: 'DENOISE', title: '3. Denoise', desc: 'MMSE-LSA + postfilter' },
+        { key: 'DENOISE', title: '3. Denoise', desc: 'GTCRN neural + DSP' },
         { key: 'INTEGRITY', title: '4. Integrity', desc: 'Band & pitch check' },
         { key: 'PACKAGING', title: '5. Package', desc: task.kind === 'audio' ? 'WAV master + MP3' : 'Lossless video remux' },
       ];

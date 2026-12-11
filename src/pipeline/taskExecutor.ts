@@ -104,7 +104,7 @@ async function runPipeline(taskId: string): Promise<void> {
     const { samples: origSamples, sampleRate } = readWavPcm16(origWavFull);
     if (checkStop()) throw new JobStoppedError();
 
-    // 2. DSP Speech Enhancement
+    // 2. Hybrid Neural (GTCRN) + DSP Speech Enhancement
     const engine = new SpeechEnhancementEngine(sampleRate);
     const enhancedSamples = await engine.enhance(
       origSamples,
@@ -134,7 +134,7 @@ async function runPipeline(taskId: string): Promise<void> {
       statusMessage: 'Computing before/after spectral integrity evidence…',
     });
 
-    // 4. Integrity Report (read-only & non-failing)
+    // 4. Integrity Report (read-only & non-failing, analyzed at 16 kHz)
     let integrity = null;
     try {
       integrity = measureQuality(origSamples, enhancedSamples, sampleRate);
